@@ -27,6 +27,8 @@ use EliasHaeussler\CacheWarmup;
 use EliasHaeussler\TransientLogger;
 use EliasHaeussler\Typo3Warming as Src;
 use EliasHaeussler\Typo3Warming\Tests;
+use GuzzleHttp\Client;
+use GuzzleHttp\HandlerStack;
 use PHPUnit\Framework;
 use Symfony\Component\Console;
 use Symfony\Component\DependencyInjection;
@@ -201,5 +203,27 @@ final class OutputtingUserAgentCrawlerTest extends TestingFramework\Core\Functio
         self::assertCount(2, $actual->getSuccessful());
         self::assertSame(['response' => $response], $actual->getSuccessful()[0]->getData());
         self::assertSame(['response' => $response], $actual->getSuccessful()[1]->getData());
+    }
+
+    #[Framework\Attributes\Test]
+    public function crawlDoesNotModifyHandlerStackOfGivenClientOnRepeatedRuns(): void
+    {
+        $handlerStack = HandlerStack::create($this->createMockHandler());
+        $client = new Client(['handler' => $handlerStack]);
+        $stackProperty = (new \ReflectionObject($handlerStack))->getProperty('stack');
+        $expected = $stackProperty->getValue($handlerStack);
+
+        $subject = new Src\Crawler\OutputtingUserAgentCrawler(client: $client);
+        $subject->setOutput(new Console\Output\NullOutput());
+
+        $this->handler->append(new Core\Http\Response(), new Core\Http\Response());
+
+        $url = new Core\Http\Uri('https://typo3-testing.local/');
+
+        // Zwei Läufe: Middleware darf sich weder im Client-Stack ansammeln noch dort landen
+        self::assertTrue($subject->crawl([$url])->isSuccessful());
+        self::assertTrue($subject->crawl([$url])->isSuccessful());
+        self::assertSame($expected, $stackProperty->getValue($handlerStack));
+        self::assertCount(0, $this->handler);
     }
 }

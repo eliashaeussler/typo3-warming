@@ -28,6 +28,7 @@ use EliasHaeussler\Typo3Warming\Tests;
 use GuzzleHttp\Exception;
 use GuzzleHttp\Promise;
 use PHPUnit\Framework;
+use Psr\Http\Message;
 use TYPO3\CMS\Core;
 use TYPO3\CMS\Frontend;
 use TYPO3\TestingFramework;
@@ -106,7 +107,7 @@ final class SubRequestHandlerTest extends TestingFramework\Core\Functional\Funct
         $this->applicationMock->method('handle')->willThrowException($exception);
 
         $expected = Promise\Create::rejectionFor(
-            new Exception\RequestException('something went wrong', $request),
+            self::createExpectedException('something went wrong', $request, null, $exception),
         );
 
         self::assertEquals($expected, ($this->subject)($request, []));
@@ -123,7 +124,7 @@ final class SubRequestHandlerTest extends TestingFramework\Core\Functional\Funct
         $this->applicationMock->method('handle')->willThrowException($exception);
 
         $expected = Promise\Create::rejectionFor(
-            new Exception\RequestException('', $request, $response),
+            self::createExpectedException('', $request, $response, $exception),
         );
 
         self::assertEquals($expected, ($this->subject)($request, []));
@@ -148,14 +149,40 @@ final class SubRequestHandlerTest extends TestingFramework\Core\Functional\Funct
         }
 
         self::assertInstanceOf(Exception\RequestException::class, $actual);
-        self::assertNotNull($actual->getResponse());
+
+        $actualResponse = Src\Utility\HttpExceptionUtility::getResponse($actual);
+
+        self::assertNotNull($actualResponse);
 
         $response = $this->urlMetadataFactory->enrichResponse(
-            new Core\Http\Response($actual->getResponse()->getBody(), 500),
+            new Core\Http\Response($actualResponse->getBody(), 500),
             $urlMetadata,
         );
-        $expected = new Exception\RequestException('Something went wrong', $request, $response);
+        $expected = self::createExpectedException('Something went wrong', $request, $response, $exception);
 
         self::assertEquals($expected, $actual);
+    }
+
+    /**
+     * Erzeugt die erwartete Exception passend zur installierten Guzzle-Version:
+     * Guzzle 8 verwendet bei vorhandener Antwort eine ResponseException, Guzzle 7 eine RequestException.
+     */
+    private static function createExpectedException(
+        string $message,
+        Message\RequestInterface $request,
+        ?Message\ResponseInterface $response,
+        \Throwable $previous,
+    ): \Throwable {
+        if ($response === null) {
+            return new Exception\RequestException($message, $request, previous: $previous);
+        }
+
+        if (class_exists(Exception\ResponseException::class)) {
+            // Klasse existiert erst ab Guzzle 8, die statische Analyse läuft gegen Guzzle 7
+            // @phpstan-ignore return.type
+            return new Exception\ResponseException($message, $request, $response, $previous);
+        }
+
+        return new Exception\RequestException($message, $request, $response, $previous);
     }
 }

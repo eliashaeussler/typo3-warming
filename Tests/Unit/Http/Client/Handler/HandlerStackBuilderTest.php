@@ -26,9 +26,13 @@ namespace EliasHaeussler\Typo3Warming\Tests\Unit\Http\Client\Handler;
 use EliasHaeussler\Typo3Warming as Src;
 use GuzzleHttp\Client;
 use GuzzleHttp\ClientInterface;
+use GuzzleHttp\Handler;
 use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Middleware;
 use GuzzleHttp\Promise;
+use GuzzleHttp\Psr7;
 use PHPUnit\Framework;
+use Psr\Http\Message\RequestInterface;
 use TYPO3\TestingFramework;
 
 /**
@@ -134,7 +138,7 @@ final class HandlerStackBuilderTest extends TestingFramework\Core\Unit\UnitTestC
     }
 
     #[Framework\Attributes\Test]
-    public function buildFromClientOrRequestOptionsOverridesHandler(): void
+    public function buildFromClientOrRequestOptionsOverridesHandlerOnClonedHandlerStack(): void
     {
         $currentHandler = static fn() => new Promise\Promise(static fn() => '');
         $newHandler = static fn() => new Promise\Promise(static fn() => 'foo');
@@ -143,10 +147,108 @@ final class HandlerStackBuilderTest extends TestingFramework\Core\Unit\UnitTestC
 
         $actual = $this->subject->buildFromClientOrRequestOptions($client, [], $newHandler);
 
-        self::assertSame($handlerStack, $actual);
+        // Der Stack des Clients darf nicht verändert werden
+        self::assertNotSame($handlerStack, $actual);
+        self::assertSame($currentHandler, $this->getHandlerOfHandlerStack($handlerStack));
+        self::assertSame($newHandler, $this->getHandlerOfHandlerStack($actual));
+    }
 
-        $clientReflection = new \ReflectionObject($actual);
+    #[Framework\Attributes\Test]
+    public function buildFromClientOrRequestOptionsDoesNotModifyHandlerStackOfClient(): void
+    {
+        $handlerStack = HandlerStack::create(new Handler\MockHandler());
+        $client = new Client(['handler' => $handlerStack]);
+        $expected = $this->getMiddlewareNamesOfHandlerStack($handlerStack);
 
-        self::assertSame($newHandler, $clientReflection->getProperty('handler')->getValue($actual));
+        $actual = $this->subject->buildFromClientOrRequestOptions($client, []);
+        $actual->unshift(Middleware::mapRequest(static fn(RequestInterface $request) => $request), 'foo');
+
+        self::assertSame($expected, $this->getMiddlewareNamesOfHandlerStack($handlerStack));
+        self::assertContains('foo', $this->getMiddlewareNamesOfHandlerStack($actual));
+    }
+
+    #[Framework\Attributes\Test]
+    public function buildFromClientOrRequestOptionsDelegatesToCustomClientWithoutDefaultMiddleware(): void
+    {
+        $request = new Psr7\Request('GET', 'https://typo3-testing.local/');
+        $response = new Psr7\Response(204);
+        $client = $this->createMock(ClientInterface::class);
+        $client->expects($this->once())
+            ->method('sendAsync')
+            ->with($request, ['foo' => 'baz'])
+            ->willReturn(Promise\Create::promiseFor($response))
+        ;
+
+        $actual = $this->subject->buildFromClientOrRequestOptions($client, []);
+
+        // Keine Standard-Middleware (http_errors, allow_redirects, cookies, prepare_body)
+        self::assertSame([], $this->getMiddlewareNamesOfHandlerStack($actual));
+
+        $promise = $actual($request, ['foo' => 'baz', 'handler' => $actual]);
+
+        self::assertInstanceOf(Promise\PromiseInterface::class, $promise);
+        self::assertSame($response, $promise->wait());
+    }
+
+    #[Framework\Attributes\Test]
+    public function createClientUsesGivenHandlerStackAndPreservesClientConfig(): void
+    {
+        $mockHandler = new Handler\MockHandler([new Psr7\Response()]);
+        $handlerStack = HandlerStack::create($mockHandler);
+        $client = new Client([
+            'base_uri' => 'https://typo3-testing.local/',
+            'timeout' => 13,
+            'headers' => ['X-Foo' => 'baz'],
+        ]);
+
+        $actual = $this->subject->createClient($client, $handlerStack);
+
+        self::assertNotSame($client, $actual);
+        self::assertSame($handlerStack, $this->getClientConfig($actual)['handler']);
+        self::assertSame(13, $this->getClientConfig($actual)['timeout']);
+        self::assertSame('baz', $this->getClientConfig($actual)['headers']['X-Foo'] ?? null);
+        self::assertNotSame($handlerStack, $this->getClientConfig($client)['handler']);
+
+        $actual->request('GET', 'foo');
+
+        self::assertSame('https://typo3-testing.local/foo', (string)$mockHandler->getLastRequest()?->getUri());
+        self::assertSame('baz', $mockHandler->getLastRequest()?->getHeaderLine('X-Foo'));
+    }
+
+    #[Framework\Attributes\Test]
+    public function createClientUsesOnlyHandlerStackForCustomClient(): void
+    {
+        $handlerStack = HandlerStack::create(new Handler\MockHandler());
+
+        $actual = $this->subject->createClient(self::createStub(ClientInterface::class), $handlerStack);
+
+        self::assertSame($handlerStack, $this->getClientConfig($actual)['handler']);
+    }
+
+    /**
+     * @return list<string|null>
+     */
+    private function getMiddlewareNamesOfHandlerStack(HandlerStack $handlerStack): array
+    {
+        /** @var array<int, array{0: callable, 1: string|null}> $stack */
+        $stack = (new \ReflectionObject($handlerStack))->getProperty('stack')->getValue($handlerStack);
+
+        return array_values(array_map(static fn(array $entry) => $entry[1], $stack));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function getClientConfig(Client $client): array
+    {
+        /** @var array<string, mixed> $config */
+        $config = (new \ReflectionObject($client))->getProperty('config')->getValue($client);
+
+        return $config;
+    }
+
+    private function getHandlerOfHandlerStack(HandlerStack $handlerStack): mixed
+    {
+        return (new \ReflectionObject($handlerStack))->getProperty('handler')->getValue($handlerStack);
     }
 }

@@ -211,7 +211,7 @@ final class UrlMetadataListenerTest extends TestingFramework\Core\Functional\Fun
     public function onFailureDoesNothingIfResponseFromExceptionDoesNotProvideUrlMetadata(): void
     {
         $event = $this->createFailedEvent(
-            new Exception\RequestException('Something went wrong', new Core\Http\Request(), new Core\Http\Response()),
+            new Exception\BadResponseException('Something went wrong', new Core\Http\Request(), new Core\Http\Response()),
         );
 
         $expected = $event->result();
@@ -368,9 +368,9 @@ final class UrlMetadataListenerTest extends TestingFramework\Core\Functional\Fun
         );
     }
 
-    private function createRequestException(?int $pageId = 1): Exception\RequestException
+    private function createRequestException(?int $pageId = 1): Exception\BadResponseException
     {
-        return new Exception\RequestException(
+        return new Exception\BadResponseException(
             'Something went wrong',
             new Core\Http\Request(),
             $this->createEnrichedResponse($pageId),

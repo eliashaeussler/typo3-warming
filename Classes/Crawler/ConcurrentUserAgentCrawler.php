@@ -92,18 +92,31 @@ final class ConcurrentUserAgentCrawler extends CacheWarmup\Crawler\AbstractConfi
         }
 
         // Build handler stack
-        $this->options['request_options']['handler'] = $this->handlerStackBuilder->buildFromClientOrRequestOptions(
+        $handlerStack = $this->handlerStackBuilder->buildFromClientOrRequestOptions(
             $this->client,
             $this->options['request_options'],
             $this->options['perform_subrequests'] ? $this->subRequestHandler : null,
         );
-        $this->options['request_options']['handler']->unshift(
+        $handlerStack->unshift(
             Http\Client\Handler\UrlMetadataPreparation::create(),
             'url_metadata_preparation',
         );
 
+        // Guzzle 8 akzeptiert Handler nur noch beim Erzeugen des Clients, nicht mehr als Request-Option
+        $client = $this->handlerStackBuilder->createClient($this->client, $handlerStack);
+
+        // Ein evtl. konfigurierter Handler steckt jetzt im Handler-Stack und darf nicht zusätzlich
+        // als Request-Option an den Pool gehen. Die Optionen werden danach wiederhergestellt,
+        // damit wiederholte Aufrufe von crawl() denselben Handler erneut auflösen.
+        $requestOptions = $this->options['request_options'];
+        unset($this->options['request_options']['handler']);
+
         // Start crawling
-        $pool = $this->createPool($urls, $this->client, $handlers);
+        try {
+            $pool = $this->createPool($urls, $client, $handlers);
+        } finally {
+            $this->options['request_options'] = $requestOptions;
+        }
         $pool->promise()->wait();
 
         return $resultHandler->getResult();

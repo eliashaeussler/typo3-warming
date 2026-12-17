@@ -27,7 +27,6 @@ use EliasHaeussler\CacheWarmup;
 use EliasHaeussler\Typo3Warming\Domain;
 use EliasHaeussler\Typo3Warming\Http;
 use EliasHaeussler\Typo3Warming\Utility;
-use GuzzleHttp\Exception;
 use Psr\Http\Message;
 use TYPO3\CMS\Backend;
 use TYPO3\CMS\Core;
@@ -66,9 +65,9 @@ final readonly class UrlMetadataListener
     public function onFailure(CacheWarmup\Event\Crawler\UrlCrawlingFailed $event): void
     {
         $metadata = null;
-        $exception = $event->exception();
+        $response = Utility\HttpExceptionUtility::getResponse($event->exception());
 
-        if ($exception instanceof Exception\RequestException && ($response = $exception->getResponse()) !== null) {
+        if ($response !== null) {
             $metadata = $this->urlMetadataFactory->createFromResponse($response);
         }
 

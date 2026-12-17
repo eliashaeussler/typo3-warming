@@ -80,7 +80,7 @@ final class DatabaseWriterTest extends TestingFramework\Core\Functional\Function
             'Error while crawling URL {url} (exception: {exception}).',
             [
                 'url' => $this->uri,
-                'exception' => new Exception\RequestException(
+                'exception' => new Exception\BadResponseException(
                     'Something went wrong.',
                     new Core\Http\Request($this->site->getBase()),
                     $response,

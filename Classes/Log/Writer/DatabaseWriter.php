@@ -26,7 +26,7 @@ namespace EliasHaeussler\Typo3Warming\Log\Writer;
 use EliasHaeussler\CacheWarmup;
 use EliasHaeussler\Typo3Warming\Domain;
 use EliasHaeussler\Typo3Warming\Enums;
-use GuzzleHttp\Exception;
+use EliasHaeussler\Typo3Warming\Utility;
 use Psr\Log;
 use TYPO3\CMS\Core;
 
@@ -83,11 +83,13 @@ final class DatabaseWriter extends Core\Log\Writer\AbstractWriter
     {
         $exception = $record->getData()['exception'] ?? null;
 
-        if (!($exception instanceof Exception\RequestException) || $exception->getResponse() === null) {
+        $response = Utility\HttpExceptionUtility::getResponse($exception instanceof \Throwable ? $exception : null);
+
+        if ($response === null) {
             return $this->interpolate($record->getMessage(), $record->getData());
         }
 
-        return (string)$exception->getResponse()->getBody();
+        return (string)$response->getBody();
     }
 
     /**
